@@ -69,8 +69,13 @@ export function createP2Adapter({ getConversations = () => [] } = {}) {
     },
     // P2 can attempt UNICAST without a presence feed; its ACK decides the outcome.
     canSendMessage(conversation) {
-      return current?.connected === true && conversation.kind === "private" &&
-        conversation.participantIds.length === 2 && conversation.participantIds.includes(current.self);
+      const result = current?.connected === true &&
+        conversation?.kind === "private" &&
+        Array.isArray(conversation.participantIds) &&
+        conversation.participantIds.length === 2 &&
+        conversation.participantIds.includes(current.self);
+
+      return result;
     },
     async connect({ username, password }) {
       if (current && !current.stopped && current.connected) return false;
