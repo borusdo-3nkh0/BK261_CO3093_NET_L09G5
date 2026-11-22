@@ -40,7 +40,7 @@ def load_p1(root):
             protocol.SessionTicket.from_dict(ticket),
             relay,
             downloads,
-            auto_accept=False,
+            auto_accept=True,
         )
 
     return factory
@@ -324,7 +324,13 @@ class FileService:
                 return
             record["sha256"] = event["sha256"]
             self._bind(record, wire_id)
-            self._emit(record, "awaiting_acceptance")
+            # The production P1 client auto-accepts; test/custom clients may
+            # retain the explicit-acceptance state.
+            self._emit(
+                record,
+                "transferring" if getattr(self.client, "auto_accept", False)
+                else "awaiting_acceptance",
+            )
         elif kind == "file_sending":
             if record:
                 return
@@ -339,6 +345,8 @@ class FileService:
             ):
                 raise ValueError("P1 send context mismatch")
             self._bind(record, wire_id)
+            # The sender waits for the receiver's automatic ACCEPT; progress
+            # events move this record to transferring once DATA starts.
             self._emit(record, "awaiting_acceptance")
         elif record and kind == "file_progress":
             data = record["data"]

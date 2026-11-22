@@ -41,7 +41,7 @@ export async function mountUI({ adapter = null, mode = "live", conversations = [
   const collapsedTransfers = new Set();
   const fileActions = new Set();
   const connectionLabels = { disconnected: "Chưa kết nối", connecting: simulation ? "Đang kết nối mô phỏng" : "Đang kết nối", connected: simulation ? "Đã kết nối mô phỏng" : "Đã kết nối", lost: "Mất kết nối" };
-  const statusLabels = { sending: "Đang gửi", sent: "Đã gửi", failed: "Thất bại", unknown: "Chưa xác định kết quả", queued: "Chờ gửi", awaiting_acceptance: "Chờ chấp nhận", rejected: "Đã từ chối", transferring: "Đang truyền", completed: "Hoàn tất" };
+  const statusLabels = { sending: "Đang gửi", sent: "Đã gửi", failed: "Thất bại", unknown: "Chưa xác định kết quả", queued: "Chờ gửi", awaiting_acceptance: "Đang chờ truyền", rejected: "Đã từ chối", transferring: "Đang truyền", completed: "Hoàn tất" };
   const node = (tag, text, className) => {
     const element = document.createElement(tag);
     if (text !== undefined) element.textContent = text;
@@ -54,9 +54,10 @@ export async function mountUI({ adapter = null, mode = "live", conversations = [
   const initials = name => name.trim().split(/\s+/).slice(-2).map(word => word[0] ?? "").join("").toUpperCase();
   const searchName = value => value.toLocaleLowerCase("vi").normalize("NFD").replace(/\p{M}/gu, "").replace(/đ/g, "d").trim();
   const peerOnline = (conversation = currentConversation()) => state.users.some(user => user.userId === peerId(conversation) && user.presence === "online");
-  const canSend = () => Boolean(adapter) && state.connection.state === "connected" &&
-    (selected === GLOBAL || peerOnline() || (state.users.some(user => user.userId === peerId(currentConversation()) && user.presence === "unknown") &&
-      adapter.canSendMessage?.(currentConversation()) === true));
+  const canSend = () => Boolean(adapter) &&
+    state.connection.state === "connected" &&
+    (selected === GLOBAL ||
+      adapter.canSendMessage?.(currentConversation()) === true);
   function showError(message = "") { $("error").textContent = message; $("error").hidden = !message; }
   function updateComposer() {
     const input = $("message-input");

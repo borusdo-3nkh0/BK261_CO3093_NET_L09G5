@@ -146,7 +146,7 @@ class SocketServer:
         self.auth_manager = AuthManager()
         self.client_handler = ClientHandler(self.auth_manager)
         self.session_manager = SessionManager()
-        self.message_router = MessageRouter()
+        self.message_router = MessageRouter(known_users=self.auth_manager.get_registered_usernames)
         # P1 UDP file transfer relay.
         # The UDP socket will be opened when start() is called.
         self.file_relay = FileRelay(
@@ -549,6 +549,9 @@ class SocketServer:
 
                     # Secure LOGIN response/keys were sent before making the route visible.
                     if self.tls_context and status == "LOGIN_SUCCESS":
+                        self.message_router.deliver_offline_messages(
+                            active_username
+                        )
                         continue
                     # STEP 4: SEND RESPONSE
                     self.send_response(
@@ -556,6 +559,11 @@ class SocketServer:
                         active_username,
                         AuthProtocolAdapter.encode_response(status),
                     )
+
+                    if status == "LOGIN_SUCCESS" and active_username is not None:
+                        self.message_router.deliver_offline_messages(
+                            active_username
+                        )
 
                     logger.info("Authentication request processed")
 

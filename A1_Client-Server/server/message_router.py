@@ -8,11 +8,15 @@ from security.context import chat_aad
 class MessageRouter:
     """Manage online clients for message routing."""
 
-    def __init__(self):
+    def __init__(self, known_users=None):
         self.clients = {}
         self.lock = threading.Lock()
         self.send_locks = {}
         self.crypto = {}
+        # In-memory queue for messages sent to offline users.
+        self.offline_messages = {}
+        self.max_offline_messages = 100
+        self.known_users = known_users or (lambda: [])
 
     def register_client(
         self, username, client_socket, *, crypto=None, welcome=None, io_lock=None
@@ -40,6 +44,26 @@ class MessageRouter:
                 io_lock if io_lock is not None else threading.Lock()
             )
             return True
+
+    def deliver_offline_messages(self, username):
+        """Deliver queued messages after the recipient logs in."""
+
+        with self.lock:
+            pending = self.offline_messages.pop(username, [])
+
+        delivered = 0
+
+        for index, payload in enumerate(pending):
+            if not self._send_chat(username, payload):
+                with self.lock:
+                    remaining = pending[index:]
+                    newer = self.offline_messages.get(username, [])
+                    self.offline_messages[username] = remaining + newer
+                break
+
+            delivered += 1
+
+        return delivered
 
     def unregister_client(self, username):
         """Remove a client and its send lock."""
@@ -138,7 +162,22 @@ class MessageRouter:
             "message": message,
         }
 
-        return self._send_chat(recipient, payload)
+        if self._send_chat(recipient, payload):
+            return True
+
+        # Recipient disconnected: retain the message in server RAM.
+        with self.lock:
+            if recipient in self.clients:
+                return False
+
+            queue = self.offline_messages.setdefault(recipient, [])
+
+            if len(queue) >= self.max_offline_messages:
+                return False
+
+            queue.append(payload)
+
+        return True
 
     def send_broadcast(self, sender, message):
         """Send a message to all online clients except sender."""
@@ -151,14 +190,25 @@ class MessageRouter:
 
         payload = {"type": "BROADCAST", "sender": sender, "message": message}
 
-        # Snapshot recipients without holding the lock during I/O.
+        # Include registered users even when they are currently offline.
+        # Queueing is per recipient so each user receives the broadcast once
+        # after reconnecting, while the original broadcast remains global in UI.
+        try:
+            registered = set(self.known_users())
+        except Exception:
+            registered = set()
         with self.lock:
-            recipients = [username for username in self.clients if username != sender]
+            recipients = (set(self.clients) | registered) - {sender}
 
         success_count = 0
-
         for username in recipients:
             if self._send_chat(username, payload):
                 success_count += 1
-
+                continue
+            with self.lock:
+                if username in self.clients:
+                    continue
+                queue = self.offline_messages.setdefault(username, [])
+                if len(queue) < self.max_offline_messages:
+                    queue.append(dict(payload))
         return success_count

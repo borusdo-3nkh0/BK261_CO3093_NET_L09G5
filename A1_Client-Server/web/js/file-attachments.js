@@ -26,7 +26,7 @@ export function mountFileAttachments({ state, adapter, getConversation, showErro
     input.disabled = busy(record);
     send.disabled = Boolean(unavailable(conversation)) || !record || busy(record) || ["completed", "unknown"].includes(record.phase);
     const labels = { selected: "Đã chọn, chưa gửi", submitting: "Đang gửi yêu cầu",
-      waiting: "Đã tiếp nhận yêu cầu; chờ xác nhận", unknown: "Chưa xác định kết quả",
+      waiting: "Đang truyền file hoặc chờ hoàn tất", unknown: "Chưa xác định kết quả",
       failed: "Yêu cầu gửi thất bại; chưa có xác nhận hoàn tất", completed: "Hoàn tất — đã xác nhận" };
     summary.textContent = record ? `${record.file.name} · ${record.file.size.toLocaleString("vi-VN")} byte — ${record.phase === "failed" && record.errorMessage ? record.errorMessage : labels[record.phase]}` : "Chưa chọn file.";
     if (state.fileService && state.fileService.state !== "ready") summary.textContent += ` ${state.fileService.userMessage || "Dịch vụ file chưa sẵn sàng."}`;

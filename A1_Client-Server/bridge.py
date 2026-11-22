@@ -46,11 +46,39 @@ def read_line(sock):
     raise ValueError("Invalid server frame")
 
 
+class MessageHistory:
+    """Shared in-memory chat history retained across browser/TCP sessions."""
+
+    def __init__(self, max_messages=500):
+        self.lock = threading.RLock()
+        self.by_user = {}
+        self.max_messages = max_messages
+
+    def remember(self, username, message):
+        if not isinstance(username, str) or not username or not isinstance(message, dict):
+            return
+        with self.lock:
+            items = self.by_user.setdefault(username, [])
+            for index, old in enumerate(items):
+                if old.get("messageId") == message.get("messageId"):
+                    items[index] = dict(message)
+                    break
+            else:
+                items.append(dict(message))
+            if len(items) > self.max_messages:
+                del items[:-self.max_messages]
+
+    def get(self, username):
+        with self.lock:
+            return [dict(item) for item in self.by_user.get(username, [])]
+
+
 class Session:
     def __init__(
-        self, session_id, file_factory=None, storage=STORAGE, tls_context=None
+        self, session_id, file_factory=None, storage=STORAGE, tls_context=None, history_store=None
     ):
         self.tls_context, self.crypto = tls_context, None
+        self.history_store = history_store
         self.session_id = session_id
         self.condition = threading.Condition(threading.RLock())
         self.events = deque(maxlen=256)
@@ -106,6 +134,23 @@ class Session:
                 "onlineStatus": self.online_status,
             },
         )
+
+    def replay_history(self):
+        """Emit this account's retained messages into its newly-created UI session."""
+        history = self.history_store.get(self.username) if self.history_store else []
+        for item in history:
+            sender = item.get("senderId")
+            if isinstance(sender, str) and sender and sender not in self.users:
+                self.users[sender] = {
+                    "userId": sender, "displayName": sender, "presence": "unknown"
+                }
+        self.snapshot()
+        for item in history:
+            replay = dict(item)
+            replay["revision"] = 1
+            if replay.get("status") == "sending":
+                replay["status"] = "unknown"
+            self.emit("message.upsert", replay)
 
     def refresh_online(self):
         with self.condition:
@@ -219,8 +264,9 @@ class Session:
                     "displayName": username,
                     "presence": "online",
                 }
+                # Restore account history into the new browser session.
                 self.connection("connected")
-                self.snapshot()
+                self.replay_history()
                 self.emit(
                     "files.changed",
                     {
@@ -345,6 +391,8 @@ class Session:
             self.pending = (message, time.monotonic() + TIMEOUT)
             self.message_ids.add(request["messageId"])
             self.emit("message.upsert", message)
+            if self.history_store:
+                self.history_store.remember(self.username, message)
             try:
                 self.sock.sendall(frame)
             except OSError:
@@ -380,29 +428,25 @@ class Session:
                     "presence": "unknown",
                 }
                 self.snapshot()
-            self.emit(
-                "message.upsert",
-                {
-                    "messageId": str(uuid.uuid4()),
-                    "revision": 1,
-                    "conversationId": str(
-                        uuid.uuid5(
-                            uuid.NAMESPACE_URL,
-                            json.dumps(
-                                sorted([self.username, sender]), ensure_ascii=False
-                            ),
-                        )
+            received = {
+                "messageId": str(uuid.uuid4()),
+                "revision": 1,
+                "conversationId": str(
+                    uuid.uuid5(
+                        uuid.NAMESPACE_URL,
+                        json.dumps(sorted([self.username, sender]), ensure_ascii=False),
                     )
-                    if private
-                    else "global",
-                    "senderId": sender,
-                    "recipientId": self.username if private else None,
-                    "text": text,
-                    "createdAt": datetime.now(timezone.utc).isoformat(),
-                    "status": "sent",
-                    "error": None,
-                },
-            )
+                ) if private else "global",
+                "senderId": sender,
+                "recipientId": self.username if private else None,
+                "text": text,
+                "createdAt": datetime.now(timezone.utc).isoformat(),
+                "status": "sent",
+                "error": None,
+            }
+            if self.history_store:
+                self.history_store.remember(self.username, received)
+            self.emit("message.upsert", received)
         elif self.pending:
             message, _ = self.pending
             if message.get("action") == "FILE_SESSION":
@@ -497,20 +541,18 @@ class Session:
                 raise ValueError("Unexpected response; cannot correlate ACK")
             self.pending = None
             success = status == f"{action}_SUCCESS"
-            self.emit(
-                "message.upsert",
-                {
-                    **message,
-                    "revision": 2,
-                    "status": "sent" if success else "failed",
-                    "error": None
-                    if success
-                    else {
-                        "code": packet["status"],
-                        "userMessage": "Máy chủ từ chối gửi tin.",
-                    },
+            updated = {
+                **message,
+                "revision": 2,
+                "status": "sent" if success else "failed",
+                "error": None if success else {
+                    "code": packet["status"],
+                    "userMessage": "Máy chủ từ chối gửi tin.",
                 },
-            )
+            }
+            if self.history_store:
+                self.history_store.remember(self.username, updated)
+            self.emit("message.upsert", updated)
         else:
             raise ValueError("Unexpected response; cannot correlate ACK")
 
@@ -594,6 +636,7 @@ class BridgeServer(ThreadingHTTPServer):
         self.target = target
         self.sessions = {}
         self.sessions_lock = threading.Lock()
+        self.history_store = MessageHistory()
         self.file_factory, self.storage = file_factory, storage
 
     def register(self, username, password):
@@ -755,6 +798,7 @@ class Handler(SimpleHTTPRequestHandler):
                     self.server.file_factory,
                     self.server.storage,
                     self.server.tls_context,
+                    self.server.history_store,
                 )
                 with self.server.sessions_lock:
                     for token, old in list(self.server.sessions.items()):

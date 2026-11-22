@@ -35,14 +35,14 @@ def upload(sender, receiver, path):
         assert sender.files.upload(info, path.stat().st_size, stream)
     wait(
         lambda: any(
-            r["data"]["status"] == "awaiting_acceptance"
+            r["data"]["status"] in {"awaiting_acceptance", "transferring", "completed"}
             for r in receiver.files.records.values()
         )
     )
     wire = next(
         k
         for k, r in receiver.files.records.items()
-        if r["data"]["status"] == "awaiting_acceptance"
+        if r["data"]["status"] in {"awaiting_acceptance", "transferring", "completed"}
     )
     return info["transferId"], wire
 
@@ -79,7 +79,6 @@ def test_disconnect_at_wire_phase(
     source = tmp_path / "phase.bin"
     source.write_bytes(bytes(range(256)) * 4096)
     transfer_id, wire = upload(a, b, source)
-    assert api(http, "/api/files/accept", {"transferId": wire}, b_token)["accepted"]
     assert reached.wait(10), "Requested DATA/FIN/COMPLETE boundary not observed"
     wait(lambda: a.files.records[transfer_id]["data"]["transferredBytes"] > 0)
     assert a.files.records[transfer_id]["data"]["status"] != "completed"
@@ -216,7 +215,6 @@ def test_large_file_hash_and_cleanup(integrated, tmp_path, record_property):
     started = time.monotonic()
     transfer_id, wire = upload(a, b, source)
     files_a, files_b = a.files, b.files
-    assert api(http, "/api/files/accept", {"transferId": wire}, b_token)["accepted"]
     last_poll = 0.0
 
     def terminal():
@@ -268,7 +266,6 @@ def test_four_clients_chat_during_file(integrated, tmp_path, record_property):
     source.write_bytes(bytes(range(256)) * 8192)
     transfer_id, wire = upload(a, b, source)
     started = time.monotonic()
-    assert api(http, "/api/files/accept", {"transferId": wire}, b_token)["accepted"]
     wait(
         lambda: (
             a.files.records[transfer_id]["data"]["status"] == "transferring"

@@ -1,4 +1,4 @@
-import json
+﻿import json
 import socket
 import threading
 import time
@@ -369,7 +369,7 @@ class TestRequestDispatcherIntegration(unittest.TestCase):
                     response = json.loads(reader.readline().decode("utf-8"))
 
                     # STEP 6: Verify response.
-                    self.assertEqual(response["status"], "UNICAST_FAILED")
+                    self.assertEqual(response["status"], "UNICAST_SUCCESS")
 
                     # STEP 7: Verify session is still active.
                     self.assertIsNotNone(server.session_manager.get_session("alice"))
@@ -750,3 +750,4 @@ class TestRequestDispatcherIntegration(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+

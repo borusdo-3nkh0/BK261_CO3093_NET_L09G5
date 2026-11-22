@@ -101,11 +101,38 @@ class TestMessageRouter(unittest.TestCase):
         recipient_socket.sendall.assert_called_once()
 
     def test_unicast_recipient_offline(self):
-        """Reject messages to offline recipients."""
+        """Queue messages when recipient is offline."""
 
-        result = self.router.send_unicast("alice", "unknown", "Hello!")
+        result = self.router.send_unicast("alice", "bob", "Hello!")
 
-        self.assertFalse(result)
+        self.assertTrue(result)
+        self.assertEqual(len(self.router.offline_messages["bob"]), 1)
+
+    def test_offline_unicast_delivered_after_register(self):
+        """Deliver queued messages when recipient reconnects."""
+
+        self.assertTrue(
+            self.router.send_unicast("alice", "bob", "Hello Bob!")
+        )
+
+        recipient_socket = Mock()
+        self.assertTrue(
+            self.router.register_client("bob", recipient_socket)
+        )
+
+        delivered = self.router.deliver_offline_messages("bob")
+
+        self.assertEqual(delivered, 1)
+        recipient_socket.sendall.assert_called_once()
+
+        payload = json.loads(
+            recipient_socket.sendall.call_args.args[0].decode("utf-8")
+        )
+
+        self.assertEqual(payload["type"], "UNICAST")
+        self.assertEqual(payload["sender"], "alice")
+        self.assertEqual(payload["recipient"], "bob")
+        self.assertEqual(payload["message"], "Hello Bob!")
 
     def test_unicast_invalid_sender(self):
         """Reject invalid sender usernames."""
@@ -266,6 +293,26 @@ class TestMessageRouter(unittest.TestCase):
         bob.sendall.assert_called_once()
         charlie.sendall.assert_called_once()
         david.sendall.assert_called_once()
+
+    def test_broadcast_queues_for_registered_offline_users_and_delivers_on_reconnect(self):
+        router = MessageRouter(known_users=lambda: ["alice", "bob", "charlie"])
+        alice = Mock()
+        router.register_client("alice", alice)
+
+        delivered = router.send_broadcast("alice", "Tin chung khi Bob offline")
+
+        self.assertEqual(delivered, 0)
+        self.assertEqual(len(router.offline_messages["bob"]), 1)
+        self.assertEqual(len(router.offline_messages["charlie"]), 1)
+        self.assertEqual(router.offline_messages["bob"][0]["type"], "BROADCAST")
+
+        bob = Mock()
+        self.assertTrue(router.register_client("bob", bob))
+        self.assertEqual(router.deliver_offline_messages("bob"), 1)
+        payload = json.loads(bob.sendall.call_args.args[0].decode("utf-8"))
+        self.assertEqual(payload["type"], "BROADCAST")
+        self.assertEqual(payload["message"], "Tin chung khi Bob offline")
+        self.assertNotIn("bob", router.offline_messages)
 
     def test_broadcast_json_format(self):
         """Verify JSON format and UTF-8 encoding."""

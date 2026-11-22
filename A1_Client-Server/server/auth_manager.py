@@ -36,6 +36,11 @@ class AuthManager:
 
         return True
 
+    def get_registered_usernames(self):
+        """Return a thread-safe snapshot of registered usernames."""
+        with self._lock:
+            return list(self.users.keys())
+
     def authenticate(self, username: str, password: str) -> bool:
         """Verify username and password safely."""
 
